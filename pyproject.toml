@@ -1,0 +1,24 @@
+[project]
+name = "mysentry"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "litestar[pydantic,sqlalchemy,standard]>=2.17.0",
+    "pwdlib[argon2]>=0.2.1",
+    "pydantic-settings>=2.10.1",
+    "sqlalchemy[postgresql-asyncpg]>=2.0.43",
+]
+
+[dependency-groups]
+test = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+    "httpx>=0.25.0",
+    "pytest-mock>=3.12.0",
+]
+
+[tool.ruff]
+lint.extend-select = ["I"]
+line-length = 97
