@@ -5,7 +5,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "litestar[pydantic,sqlalchemy,standard]>=2.17.0",
+    "litestar[pydantic,sqlalchemy,standard,structlog]>=2.17.0",
     "pwdlib[argon2]>=0.2.1",
     "pydantic-settings>=2.10.1",
     "sqlalchemy[postgresql-asyncpg]>=2.0.43",

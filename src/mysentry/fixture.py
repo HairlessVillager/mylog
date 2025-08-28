@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from advanced_alchemy.exceptions import DuplicateKeyError
@@ -23,15 +24,15 @@ async def seed_database():
         for filename, Model, Repo, func in filename_model_repo_funcs:
             repo = Repo(session=db_session)
             try:
-                print(f"Attempting to load fixtures from {fixtures_path}/{filename}.json")
+                logging.info(f"Attempting to load fixtures from {fixtures_path}/{filename}.json")
                 data = await open_fixture_async(fixtures_path, filename)
-                print(f"Loaded {len(data)} items from fixture")
+                logging.info(f"Loaded {len(data)} items from fixture")
                 await repo.add_many([Model(**func(item)) for item in data])
                 await db_session.commit()
             except DuplicateKeyError:
-                print(f"Row exists when loading fixture {fixtures_path}/{filename}.json")
+                logging.info(f"Row exists when loading fixture {fixtures_path}/{filename}.json")
             except FileNotFoundError:
-                print(f"Could not find fixture file at {fixtures_path}/{filename}.json")
+                logging.error(f"Could not find fixture file at {fixtures_path}/{filename}.json")
                 raise
             finally:
                 await db_session.rollback()
