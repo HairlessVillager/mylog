@@ -9,9 +9,12 @@ from advanced_alchemy.extensions.litestar import (
 )
 from advanced_alchemy.service.typing import ModelDictT, schema_dump
 
+from .cache import cache_client
 from .config import password_backend
 from .const import TOKEN_LENGTH, TOKEN_PREFIX
 from .models import LogRecord, Project, Token
+
+logger = structlog.get_logger()
 
 
 class ProjectService(service.SQLAlchemyAsyncRepositoryService[Project]):
@@ -26,6 +29,9 @@ class TokenService(service.SQLAlchemyAsyncRepositoryService[Token]):
         model_type = Token
 
     repository_type = Repo
+
+    def get_key(self, plain_token) -> str:
+        return f"token:{plain_token}"
 
     async def create(
         self,
@@ -46,6 +52,21 @@ class TokenService(service.SQLAlchemyAsyncRepositoryService[Token]):
         return (plain_token, db_obj)
 
     async def query_project_id(self, plain_token: str) -> int | None:
+        key = self.get_key(plain_token)
+        async with cache_client() as client:
+            if project_id := await client.get(key):
+                logger.debug("cache hit", method="query_project_id")
+                return int(project_id)
+            else:
+                logger.debug("cache miss", method="query_project_id")
+                project_id = await self._query_project_id(plain_token)
+                if project_id:
+                    await client.set(key, project_id, ex=3600)
+                else:
+                    await client.set(key, 0, ex=5)
+                return project_id
+
+    async def _query_project_id(self, plain_token: str) -> int | None:
         now = datetime.now(tz=timezone.utc)
         db_objs = await super().list(plain_token_prefix=plain_token[:TOKEN_PREFIX])
         plain_token_bs = bytes.fromhex(plain_token)

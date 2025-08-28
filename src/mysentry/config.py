@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import redis.asyncio as redis
 from advanced_alchemy.extensions.litestar import (
     AsyncSessionConfig,
     EngineConfig,
@@ -26,4 +27,5 @@ sqlalchemy_config = SQLAlchemyAsyncConfig(
     create_all=True,
     engine_config=EngineConfig(echo=True),
 )
+redis_pool = redis.ConnectionPool.from_url(env_config.cache_url)
 password_backend = PwdlibHasher(hasher=PwdlibArgon2Hasher())

@@ -8,6 +8,7 @@ dependencies = [
     "litestar[pydantic,sqlalchemy,standard,structlog]>=2.17.0",
     "pwdlib[argon2]>=0.2.1",
     "pydantic-settings>=2.10.1",
+    "redis>=6.4.0",
     "sqlalchemy[postgresql-asyncpg]>=2.0.43",
 ]
 
