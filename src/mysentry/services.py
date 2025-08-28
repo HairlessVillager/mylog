@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from advanced_alchemy.extensions.litestar import (
+    repository,
+    service,
+)
+from advanced_alchemy.service.typing import ModelDictT, schema_dump
+
+from .config import password_backend
+from .const import TOKEN_LENGTH, TOKEN_PREFIX
+from .models import LogRecord, Project, Token
+
+
+class ProjectService(service.SQLAlchemyAsyncRepositoryService[Project]):
+    class Repo(repository.SQLAlchemyAsyncRepository[Project]):
+        model_type = Project
+
+    repository_type = Repo
+
+
+class TokenService(service.SQLAlchemyAsyncRepositoryService[Token]):
+    class Repo(repository.SQLAlchemyAsyncRepository[Token]):
+        model_type = Token
+
+    repository_type = Repo
+
+    async def create(
+        self,
+        data: ModelDictT[Token],
+        **kwargs,
+    ) -> tuple[str, Token]:
+        plain_token_bs = secrets.token_bytes(TOKEN_LENGTH)
+        hashed_token = password_backend.hash(plain_token_bs)
+        plain_token = plain_token_bs.hex()
+        data = schema_dump(data)
+        data["hashed_token"] = hashed_token
+        data["plain_token_prefix"] = plain_token[:TOKEN_PREFIX]
+        if "duration_days" in data:
+            now = datetime.now(timezone.utc)
+            data["created_at"] = now
+            data["expires_at"] = now + timedelta(days=data["duration_days"])
+        db_obj = await super().create(data, **kwargs)
+        return (plain_token, db_obj)
+
+    async def query_project_id(self, plain_token: str) -> int | None:
+        now = datetime.now(tz=timezone.utc)
+        db_objs = await super().list(plain_token_prefix=plain_token[:TOKEN_PREFIX])
+        plain_token_bs = bytes.fromhex(plain_token)
+        for db_obj in db_objs:
+            if db_obj.expires_at <= now:
+                continue
+            if password_backend.verify(plain_token_bs, db_obj.hashed_token):
+                return db_obj.project_id
+        return None
+
+
+class LogService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
+    class Repo(repository.SQLAlchemyAsyncRepository[LogRecord]):
+        model_type = LogRecord
+
+    repository_type = Repo
+
+    async def create(self, data: ModelDictT[LogRecord], project_id: int, **kwargs) -> LogRecord:
+        data = schema_dump(data)
+        data["project_id"] = project_id
+        return await super().create(data, **kwargs)
