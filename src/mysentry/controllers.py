@@ -63,19 +63,24 @@ class LogController(Controller):
         log_service: LogService,
         data: LogCreate,
     ) -> None:
-        await log_service.create(data, request.user.project_id)
+        await log_service.create(data, request.user.project_id, auto_refresh=False)
         return None
 
-    @post("/log/batch")
-    async def log_create_batch(self, log_service: LogService, data: list[LogCreate]) -> None:
-        await log_service.create_many(data)
+    @post("/log/batch", middleware=[LoggingAuthnMiddleware])
+    async def log_create_batch(
+        self,
+        request: Request[AuthnProject, AuthnToken, State],
+        log_service: LogService,
+        data: list[LogCreate],
+    ) -> None:
+        await log_service.create_many(data, request.user.project_id)
         return None
 
-    @get("/log/{id:uuid}")
-    async def log_get(self, log_service: LogService, id: UUID) -> None | LogDetailsResult:
+    @get("/log/{id:uuid}", return_dto=LogDetailsResult)
+    async def log_get(self, log_service: LogService, id: UUID) -> None | LogRecord:
         db_obj = await log_service.get_one_or_none(id=id)
         if db_obj:
-            return log_service.to_schema(db_obj, schema_type=LogDetailsResult)
+            return log_service.to_schema(db_obj)
         else:
             return None
 

@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime, timedelta, timezone
+from typing import Sequence
 
+import structlog
 from advanced_alchemy.extensions.litestar import (
     repository,
     service,
 )
-from advanced_alchemy.service.typing import ModelDictT, schema_dump
+from advanced_alchemy.service.typing import BulkModelDictT, ModelDictT, schema_dump
 
 from .cache import cache_client
 from .config import password_backend
@@ -88,3 +90,10 @@ class LogService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
         data = schema_dump(data)
         data["project_id"] = project_id
         return await super().create(data, **kwargs)
+
+    async def create_many(
+        self, data: BulkModelDictT[LogRecord], project_id: int, **kwargs
+    ) -> Sequence[LogRecord]:
+        if isinstance(data, Sequence):
+            data = [schema_dump(d) | dict(project_id=project_id) for d in data]
+        return await super().create_many(data, **kwargs)
