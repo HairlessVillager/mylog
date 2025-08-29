@@ -10,10 +10,11 @@ from advanced_alchemy.extensions.litestar import (
     service,
 )
 from advanced_alchemy.service.typing import BulkModelDictT, ModelDictT, schema_dump
+from litestar.exceptions import TooManyRequestsException
 
 from .cache import cache_client
 from .config import password_backend
-from .const import TOKEN_LENGTH, TOKEN_PREFIX
+from .const import LOGGING_RATE_LIMIE_PER_MINUTE, TOKEN_LENGTH, TOKEN_PREFIX
 from .models import LogRecord, Project, Token
 
 logger = structlog.get_logger()
@@ -32,8 +33,8 @@ class TokenService(service.SQLAlchemyAsyncRepositoryService[Token]):
 
     repository_type = Repo
 
-    def get_key(self, plain_token) -> str:
-        return f"token:{plain_token}"
+    def get_token_cache_key(self, plain_token: str) -> str:
+        return f"cache:token:{plain_token}"
 
     async def create(
         self,
@@ -54,7 +55,7 @@ class TokenService(service.SQLAlchemyAsyncRepositoryService[Token]):
         return (plain_token, db_obj)
 
     async def query_project_id(self, plain_token: str) -> int | None:
-        key = self.get_key(plain_token)
+        key = self.get_token_cache_key(plain_token)
         async with cache_client() as client:
             if project_id := await client.get(key):
                 logger.debug("cache hit", method="query_project_id")
@@ -86,7 +87,25 @@ class LogService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
 
     repository_type = Repo
 
+    def get_rate_limit_key(self, project_id: int) -> str:
+        return f"ratelimit:logging:{project_id}"
+
+    async def is_rate_limit(self, project_id: int, amount: int) -> bool:
+        key = self.get_rate_limit_key(project_id)
+        async with cache_client() as client:
+            count = await client.get(key) + amount
+            if count is not None:
+                await client.set(key, amount, ex=60)
+                return False
+            elif count >= LOGGING_RATE_LIMIE_PER_MINUTE:
+                return True
+            else:
+                await client.incr(key, amount)
+                return False
+
     async def create(self, data: ModelDictT[LogRecord], project_id: int, **kwargs) -> LogRecord:
+        if self.is_rate_limit(project_id, 1):
+            raise TooManyRequestsException()
         data = schema_dump(data)
         data["project_id"] = project_id
         return await super().create(data, **kwargs)
@@ -95,5 +114,7 @@ class LogService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
         self, data: BulkModelDictT[LogRecord], project_id: int, **kwargs
     ) -> Sequence[LogRecord]:
         if isinstance(data, Sequence):
+            if self.is_rate_limit(project_id, len(data)):
+                raise TooManyRequestsException()
             data = [schema_dump(d) | dict(project_id=project_id) for d in data]
         return await super().create_many(data, **kwargs)
