@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from typing import Any
-
-import msgspec
 from litestar.connection import ASGIConnection
 from litestar.exceptions import NotAuthorizedException
 from litestar.middleware import (
@@ -10,18 +7,9 @@ from litestar.middleware import (
     AuthenticationResult,
 )
 
-from .config import sqlalchemy_config
-from .const import HTTP_HEADER_TOKEN
+from .config import const, sqlalchemy_config
+from .dto import BaseStruct
 from .services import TokenService
-
-
-class BaseStruct(msgspec.Struct):
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            f: getattr(self, f)
-            for f in self.__struct_fields__
-            if getattr(self, f, None) != msgspec.UNSET
-        }
 
 
 class AuthnToken(BaseStruct):
@@ -34,7 +22,7 @@ class AuthnProject(BaseStruct):
 
 class LoggingAuthnMiddleware(AbstractAuthenticationMiddleware):
     async def authenticate_request(self, connection: ASGIConnection) -> AuthenticationResult:
-        plain_token = connection.headers.get(HTTP_HEADER_TOKEN)
+        plain_token = connection.headers.get(const.http_token_header)
         if not plain_token:
             raise NotAuthorizedException()
         token = AuthnToken(plain_token=plain_token)

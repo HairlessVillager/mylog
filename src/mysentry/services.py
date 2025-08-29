@@ -10,11 +10,12 @@ from advanced_alchemy.extensions.litestar import (
     service,
 )
 from advanced_alchemy.service.typing import BulkModelDictT, ModelDictT, schema_dump
-from litestar.exceptions import TooManyRequestsException
+from msgspec import msgpack
+from redis.typing import EncodableT, FieldT
+from uuid_utils import uuid7
 
 from .cache import cache_client
-from .config import password_backend
-from .const import LOGGING_RATE_LIMIE_PER_MINUTE, TOKEN_LENGTH, TOKEN_PREFIX
+from .config import const, password_backend
 from .models import LogRecord, Project, Token
 
 logger = structlog.get_logger()
@@ -41,12 +42,12 @@ class TokenService(service.SQLAlchemyAsyncRepositoryService[Token]):
         data: ModelDictT[Token],
         **kwargs,
     ) -> tuple[str, Token]:
-        plain_token_bs = secrets.token_bytes(TOKEN_LENGTH)
+        plain_token_bs = secrets.token_bytes(const.token_length)
         hashed_token = password_backend.hash(plain_token_bs)
         plain_token = plain_token_bs.hex()
         data = schema_dump(data)
         data["hashed_token"] = hashed_token
-        data["plain_token_prefix"] = plain_token[:TOKEN_PREFIX]
+        data["plain_token_prefix"] = plain_token[: const.token_prefix]
         if "duration_days" in data:
             now = datetime.now(timezone.utc)
             data["created_at"] = now
@@ -62,16 +63,16 @@ class TokenService(service.SQLAlchemyAsyncRepositoryService[Token]):
                 return int(project_id)
             else:
                 logger.debug("cache miss", method="query_project_id")
-                project_id = await self._query_project_id(plain_token)
+                project_id = await self.querydb_project_id(plain_token)
                 if project_id:
                     await client.set(key, project_id, ex=3600)
                 else:
                     await client.set(key, 0, ex=5)
                 return project_id
 
-    async def _query_project_id(self, plain_token: str) -> int | None:
+    async def querydb_project_id(self, plain_token: str) -> int | None:
         now = datetime.now(tz=timezone.utc)
-        db_objs = await super().list(plain_token_prefix=plain_token[:TOKEN_PREFIX])
+        db_objs = await super().list(plain_token_prefix=plain_token[: const.token_prefix])
         plain_token_bs = bytes.fromhex(plain_token)
         for db_obj in db_objs:
             if db_obj.expires_at <= now:
@@ -87,34 +88,40 @@ class LogService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
 
     repository_type = Repo
 
-    def get_rate_limit_key(self, project_id: int) -> str:
-        return f"ratelimit:logging:{project_id}"
+    async def _populate_project_id(
+        self, data: ModelDictT[LogRecord], project_id: int
+    ) -> ModelDictT[LogRecord]:
+        return schema_dump(data) | dict(project_id=project_id)
 
-    async def is_rate_limit(self, project_id: int, amount: int) -> bool:
-        key = self.get_rate_limit_key(project_id)
-        async with cache_client() as client:
-            count = await client.get(key) + amount
-            if count is not None:
-                await client.set(key, amount, ex=60)
-                return False
-            elif count >= LOGGING_RATE_LIMIE_PER_MINUTE:
-                return True
-            else:
-                await client.incr(key, amount)
-                return False
+    async def _populate_id(self, data: ModelDictT[LogRecord]) -> ModelDictT[LogRecord]:
+        return schema_dump(data) | dict(id=uuid7().bytes)
 
     async def create(self, data: ModelDictT[LogRecord], project_id: int, **kwargs) -> LogRecord:
-        if self.is_rate_limit(project_id, 1):
-            raise TooManyRequestsException()
-        data = schema_dump(data)
-        data["project_id"] = project_id
+        data = self._populate_project_id(data, project_id)
         return await super().create(data, **kwargs)
+
+    async def create_in_queue(self, data: ModelDictT[LogRecord], project_id: int) -> None:
+        return await self.create_many_in_queue([data], project_id)
 
     async def create_many(
         self, data: BulkModelDictT[LogRecord], project_id: int, **kwargs
     ) -> Sequence[LogRecord]:
         if isinstance(data, Sequence):
-            if self.is_rate_limit(project_id, len(data)):
-                raise TooManyRequestsException()
-            data = [schema_dump(d) | dict(project_id=project_id) for d in data]
+            data = [self._populate_project_id(row, project_id) for row in data]
         return await super().create_many(data, **kwargs)
+
+    async def create_many_in_queue(
+        self, data: BulkModelDictT[LogRecord], project_id: int
+    ) -> None:
+        async def populate(row):
+            row = await self._populate_project_id(row, project_id)
+            row = await self._populate_id(row)
+            return row
+
+        if isinstance(data, Sequence):
+            data = [await populate(row) for row in data]
+            async with cache_client() as client:
+                fields: dict[FieldT, EncodableT] = {
+                    const.redis_msgpack_field: msgpack.encode(data)
+                }
+                await client.xadd(const.logging_stream_key, fields)

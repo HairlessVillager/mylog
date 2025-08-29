@@ -10,26 +10,17 @@ from litestar.openapi.plugins import ScalarRenderPlugin
 from litestar.plugins.structlog import StructlogPlugin
 
 from .config import sqlalchemy_config
-from .controllers import LogController, TokenController
+from .controllers import LoggingController, LogQueryController, TokenController
 from .fixture import seed_database
+from .utils import load_dotenv, unify_logging
 
-
-def unify_logging():
-    import logging  # noqa: F401
-
-    all_loggers = [
-        *(logging.getLogger(name) for name in logging.root.manager.loggerDict),
-        logging.getLogger("sqlalchemy.engine.Engine"),
-    ]
-    for logger in all_loggers:
-        print(logger.name, len(logger.handlers), logger.propagate)
-        logger.handlers.clear()
-        logger.propagate = True
+load_dotenv()
+unify_logging()
 
 
 app = Litestar(
-    [LogController, TokenController],
-    on_startup=[seed_database, unify_logging],
+    [LoggingController, LogQueryController, TokenController],
+    on_startup=[seed_database],
     plugins=[SQLAlchemyPlugin(config=sqlalchemy_config), StructlogPlugin()],
     logging_config=LoggingConfig(configure_root_logger=False),
     openapi_config=OpenAPIConfig(

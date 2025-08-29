@@ -5,7 +5,7 @@ from textwrap import dedent
 
 from advanced_alchemy import base, types
 from advanced_alchemy.types import DateTimeUTC
-from sqlalchemy import ForeignKey, SmallInteger, event, text
+from sqlalchemy import ForeignKey, event, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -14,7 +14,6 @@ class LogRecord(base.UUIDv7Base):
         "postgresql_partition_by": "HASH (id)",
     }
 
-    level: Mapped[int] = mapped_column(SmallInteger)
     timestamp: Mapped[datetime] = mapped_column(index=True)
     content: Mapped[str] = mapped_column(types.JsonB)
     project_id: Mapped[int] = mapped_column(ForeignKey("project.id"), index=True)
