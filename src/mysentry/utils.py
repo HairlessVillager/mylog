@@ -13,34 +13,48 @@ from .cache import cache_client
 from .config import const, sqlalchemy_config
 from .models import Project, Token
 
-logger = get_logger(module=__name__)
+logger = get_logger()
 
 
 def unify_logging() -> None:
-    all_logger_names = [
-        *logging.root.manager.loggerDict.keys(),
-    ]
+    # remove other loggers' handlers
+    all_logger_names = logging.root.manager.loggerDict.keys()
     has_handler_logger_names = [
         "uvicorn.access",
         "uvicorn",
         "sqlalchemy.engine.Engine",
     ]
 
-    for logger_name in all_logger_names + has_handler_logger_names:
-        logger = logging.getLogger(logger_name)
-        logger.handlers.clear()
-        logger.propagate = True
+    for logger_name in all_logger_names:
+        logging_logger = logging.getLogger(logger_name)
+        logging_logger.handlers.clear()
+        logging_logger.propagate = True
+
+    # apply monkey patch for some loggers
+    class StructlogHandler(logging.Handler):
+        def __init__(self, module: str):
+            self.logger = logger.bind(module=module, lineno="?", func_name="?")
+            super().__init__()
+
+        def handle(self, record: logging.LogRecord) -> None:
+            level = record.levelname.lower()
+            log = getattr(self.logger, level)
+            log(record.msg % record.args)
 
     def patched_addHandler(*_args, **_kwargs) -> None:  # noqa: ANN002, N802
         return None
 
     for logger_name in has_handler_logger_names:
-        logger = logging.getLogger(logger_name)
-        logger.addHandler = patched_addHandler
+        logging_logger = logging.getLogger(logger_name)
+        logging_logger.handlers.clear()
+        logging_logger.addHandler(StructlogHandler(logger_name))
+        logging_logger.addHandler = patched_addHandler
+        logging_logger.propagate = False
 
 
 async def seed_database() -> None:
-    logger.info("Seeding database...")
+    log = logger
+    log.info("Seeding database...")
     fixtures_path = Path(__file__).parent.parent.parent / "fixtures"
     filename_models = [
         ("project", Project),
@@ -48,21 +62,20 @@ async def seed_database() -> None:
     async with sqlalchemy_config.get_session() as db_session:
         for filename, Model in filename_models:  # noqa: N806
             try:
-                logger.info(
-                    "Attempting to load fixtures from %s/%s.json", fixtures_path, filename
-                )
+                log.info("Attempting to load fixtures from %s/%s.json", fixtures_path, filename)
                 data = await open_fixture_async(fixtures_path, filename)
-                logger.info("Loaded %s items from fixture", len(data))
+                log.info("Loaded %s items from fixture", len(data))
                 db_session.add_all(Model(**item) for item in data)
                 await db_session.commit()
             except DuplicateKeyError:
-                logger.info("Row exists, ignored")
+                log.info("Row exists, ignored")
             finally:
                 await db_session.rollback()
 
 
 async def seed_redis_bf() -> None:
-    logger.info("Seeding redis bloom filter...")
+    log = logger.bind()
+    log.info("Seeding redis bloom filter...")
     key = const.token_bf_key
     async with cache_client() as client, sqlalchemy_config.get_session() as db_session:
         stmt = select(Token.short_hash)
@@ -74,4 +87,4 @@ def token_short_hash(plain_token: bytes) -> bytes:
     return hashlib.sha256(plain_token).digest()[: const.token_short_hash_length]
 
 
-__all__ = ["seed_database", "unify_logging"]
+__all__ = ["seed_database", "seed_redis_bf", "unify_logging"]

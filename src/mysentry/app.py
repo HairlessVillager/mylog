@@ -7,9 +7,9 @@ from litestar import Litestar
 from litestar.logging.config import LoggingConfig
 from litestar.openapi.config import OpenAPIConfig
 from litestar.openapi.plugins import ScalarRenderPlugin
-from litestar.plugins.structlog import StructlogPlugin
+from litestar.plugins.structlog import StructlogConfig, StructlogPlugin
 
-from .config import sqlalchemy_config
+from .config import sqlalchemy_config, struct_logging_config
 from .controllers import LoggingController, LogQueryController, TokenController
 from .utils import seed_database, unify_logging
 
@@ -19,7 +19,10 @@ unify_logging()
 app = Litestar(
     [LoggingController, LogQueryController, TokenController],
     on_startup=[seed_database],
-    plugins=[SQLAlchemyPlugin(config=sqlalchemy_config), StructlogPlugin()],
+    plugins=[
+        SQLAlchemyPlugin(config=sqlalchemy_config),
+        StructlogPlugin(StructlogConfig(struct_logging_config)),
+    ],
     logging_config=LoggingConfig(configure_root_logger=False),
     openapi_config=OpenAPIConfig(
         title="OpenAPI",

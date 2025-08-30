@@ -7,6 +7,7 @@ requires-python = ">=3.13"
 dependencies = [
     "advanced-alchemy[uuid]>=1.6.1",
     "litestar[pydantic,sqlalchemy,standard,structlog]>=2.17.0",
+    "orjson>=3.11.3",
     "pwdlib[argon2]>=0.2.1",
     "pydantic-settings>=2.10.1",
     "redis>=6.4.0",
@@ -26,7 +27,7 @@ line-length = 97
 
 [tool.ruff.lint]
 select = ["ALL"]
-ignore = ["ANN003", "D1", "RUF012", "COM812", "A002"]
+ignore = ["ANN003", "D1", "RUF012", "COM812", "A002", "D203", "D212"]
 
 [tool.ruff.lint.flake8-annotations]
 mypy-init-return = true

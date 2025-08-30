@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from advanced_alchemy.filters import FilterTypes
     from litestar.datastructures import State
 
-logger = get_logger(module=__name__)
+logger = get_logger()
 
 
 class LogCreate(BaseModel):
@@ -83,6 +83,7 @@ class LogQueryController(Controller):
 
 
 class LoggingController(Controller):
+    url = "/log"
     dependencies = providers.create_service_dependencies(LogService, "log_service")
     middleware = [LoggingAuthnMiddleware]
 
@@ -102,7 +103,7 @@ class LoggingController(Controller):
             await client.incr(key, amount)
             return
 
-    @post("/log", status_code=204)
+    @post("/", status_code=204)
     async def log_create(
         self,
         request: Request[AuthnProject, AuthnToken, State],
@@ -112,7 +113,7 @@ class LoggingController(Controller):
         await self.rate_limit_guard(request.user.project_id, 1)
         await log_service.create_in_queue(data, request.user.project_id)
 
-    @post("/log/batch", status_code=204)
+    @post("/batch", status_code=204)
     async def log_create_batch(
         self,
         request: Request[AuthnProject, AuthnToken, State],
