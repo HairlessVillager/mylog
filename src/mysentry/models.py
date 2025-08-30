@@ -5,7 +5,7 @@ from textwrap import dedent
 
 from advanced_alchemy import base, types
 from advanced_alchemy.types import DateTimeUTC
-from sqlalchemy import Connection, ForeignKey, event, text
+from sqlalchemy import Connection, ForeignKey, MetaData, event, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -20,7 +20,7 @@ class LogRecord(base.UUIDv7Base):
 
 
 @event.listens_for(LogRecord.metadata, "after_create")
-def create_partitions(connection: Connection) -> None:
+def create_partitions(_target: MetaData, connection: Connection, **_kwargs) -> None:
     """Create 16 hash partitions for the log_record table."""
     for i in range(16):
         partition_sql = dedent(f"""\
@@ -37,7 +37,7 @@ class Project(base.BigIntBase):
 
 class Token(base.BigIntBase):
     project_id: Mapped[int] = mapped_column(ForeignKey("project.id"))
-    plain_token_prefix: Mapped[str]
+    short_hash: Mapped[bytes]
     hashed_token: Mapped[str]
     name: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(

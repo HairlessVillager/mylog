@@ -11,8 +11,7 @@ from litestar.plugins.structlog import StructlogPlugin
 
 from .config import sqlalchemy_config
 from .controllers import LoggingController, LogQueryController, TokenController
-from .fixture import seed_database
-from .utils import unify_logging
+from .utils import seed_database, unify_logging
 
 unify_logging()
 

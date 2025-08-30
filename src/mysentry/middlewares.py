@@ -33,7 +33,7 @@ class LoggingAuthnMiddleware(AbstractAuthenticationMiddleware):
         token_service = TokenService(
             sqlalchemy_config.provide_session(connection.app.state, connection.scope)
         )
-        project_id = await token_service.query_project_id(token.plain_token)
+        project_id = await token_service.query_project_id(bytes.fromhex(token.plain_token))
         if not project_id:
             raise NotAuthorizedException
         project = AuthnProject(project_id=project_id)

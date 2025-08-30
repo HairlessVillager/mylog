@@ -17,13 +17,14 @@ load_dotenv()
 
 class ConstConfig(BaseSettings):
     token_length: int = Field(default=32)
-    token_prefix: int = Field(default=8)
+    token_short_hash_length: int = Field(default=8)
     logging_rate_limit_pre_minute: int = Field(default=60000)
     http_token_header: str = Field(default="X-API-KEY")
     logging_stream_key: bytes = Field(default=b"logging")
     logging_batch_interval_ms: int = Field(default=1000)
     logging_batch_size: int = Field(default=30000)
     redis_msgpack_field: bytes = Field(default=b"c")
+    token_bf_key: bytes = Field(default=b"tokenbf")
 
 
 class EnvConfig(BaseSettings):

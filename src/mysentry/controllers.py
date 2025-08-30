@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from datetime import datetime  # noqa: TC003
 from typing import TYPE_CHECKING, Annotated
+from uuid import UUID  # noqa: TC003
 
 from advanced_alchemy.extensions.litestar import (
     providers,
@@ -20,9 +22,6 @@ from .models import LogRecord, Token
 from .services import LogService, TokenService
 
 if TYPE_CHECKING:
-    from datetime import datetime
-    from uuid import UUID
-
     from advanced_alchemy.filters import FilterTypes
     from litestar.datastructures import State
 
