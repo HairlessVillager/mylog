@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from textwrap import dedent
 
 from advanced_alchemy import base, types
 from advanced_alchemy.types import DateTimeUTC
-from sqlalchemy import ForeignKey, event, text
+from sqlalchemy import Connection, ForeignKey, event, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -20,8 +20,8 @@ class LogRecord(base.UUIDv7Base):
 
 
 @event.listens_for(LogRecord.metadata, "after_create")
-def create_partitions(target, connection, **kw):
-    """Create 16 hash partitions for the log_record table"""
+def create_partitions(connection: Connection) -> None:
+    """Create 16 hash partitions for the log_record table."""
     for i in range(16):
         partition_sql = dedent(f"""\
             CREATE TABLE IF NOT EXISTS log_record_p{i:02d}
@@ -41,6 +41,6 @@ class Token(base.BigIntBase):
     hashed_token: Mapped[str]
     name: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(
-        DateTimeUTC(timezone=True), default=lambda: datetime.now(timezone.utc)
+        DateTimeUTC(timezone=True), default=lambda: datetime.now(UTC)
     )
     expires_at: Mapped[datetime] = mapped_column(DateTimeUTC(timezone=True))

@@ -1,17 +1,13 @@
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Annotated
-from uuid import UUID
+from typing import TYPE_CHECKING, Annotated
 
 from advanced_alchemy.extensions.litestar import (
     providers,
     service,
 )
 from advanced_alchemy.extensions.litestar.dto import SQLAlchemyDTO, SQLAlchemyDTOConfig
-from advanced_alchemy.filters import FilterTypes
 from litestar import Controller, Request, get, post
-from litestar.datastructures import State
 from litestar.exceptions import TooManyRequestsException
 from litestar.params import Dependency
 from pydantic import BaseModel
@@ -23,7 +19,14 @@ from .middlewares import AuthnProject, AuthnToken, LoggingAuthnMiddleware
 from .models import LogRecord, Token
 from .services import LogService, TokenService
 
-logger = get_logger("controllers")
+if TYPE_CHECKING:
+    from datetime import datetime
+    from uuid import UUID
+
+    from advanced_alchemy.filters import FilterTypes
+    from litestar.datastructures import State
+
+logger = get_logger(module=__name__)
 
 
 class LogCreate(BaseModel):
@@ -68,8 +71,7 @@ class LogQueryController(Controller):
         db_obj = await log_service.get_one_or_none(id=id)
         if db_obj:
             return log_service.to_schema(db_obj)
-        else:
-            return None
+        return None
 
     @get("/")
     async def log_list(
@@ -92,15 +94,14 @@ class LoggingController(Controller):
         key = self.get_rate_limit_key(project_id)
         async with cache_client() as client:
             count = await client.get(key)
-            logger.debug(f"{count=}")
+            logger.debug("rate count of %s: %s", key, count)
             if count is None:
                 await client.set(key, amount, ex=60)
                 return
-            elif int(count) + amount >= const.logging_rate_limit_pre_minute:
-                raise TooManyRequestsException()
-            else:
-                await client.incr(key, amount)
-                return
+            if int(count) + amount >= const.logging_rate_limit_pre_minute:
+                raise TooManyRequestsException
+            await client.incr(key, amount)
+            return
 
     @post("/log", status_code=204)
     async def log_create(
@@ -111,7 +112,6 @@ class LoggingController(Controller):
     ) -> None:
         await self.rate_limit_guard(request.user.project_id, 1)
         await log_service.create_in_queue(data, request.user.project_id)
-        return None
 
     @post("/log/batch", status_code=204)
     async def log_create_batch(
@@ -122,7 +122,6 @@ class LoggingController(Controller):
     ) -> None:
         await self.rate_limit_guard(request.user.project_id, len(data))
         await log_service.create_many_in_queue(data, request.user.project_id)
-        return None
 
 
 class TokenController(Controller):

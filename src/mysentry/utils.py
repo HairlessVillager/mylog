@@ -1,9 +1,7 @@
-from dotenv import load_dotenv
+import logging
 
 
-def unify_logging():
-    import logging  # noqa: F401
-
+def unify_logging() -> None:
     all_logger_names = [
         *logging.root.manager.loggerDict.keys(),
     ]
@@ -18,7 +16,7 @@ def unify_logging():
         logger.handlers.clear()
         logger.propagate = True
 
-    def patched_addHandler(*args, **kwargs):
+    def patched_addHandler(*_args, **_kwargs) -> None:  # noqa: ANN002, N802
         return None
 
     for logger_name in has_handler_logger_names:
@@ -26,4 +24,4 @@ def unify_logging():
         logger.addHandler = patched_addHandler
 
 
-__all__ = ["load_dotenv", "unify_logging"]
+__all__ = ["unify_logging"]

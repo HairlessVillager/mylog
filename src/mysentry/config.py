@@ -7,9 +7,12 @@ from advanced_alchemy.extensions.litestar import (
     SQLAlchemyAsyncConfig,
 )
 from advanced_alchemy.types.password_hash.pwdlib import PwdlibHasher
+from dotenv import load_dotenv
 from pwdlib.hashers.argon2 import Argon2Hasher as PwdlibArgon2Hasher
-from pydantic import ConfigDict, Field
+from pydantic import Field
 from pydantic_settings import BaseSettings
+
+load_dotenv()
 
 
 class ConstConfig(BaseSettings):
@@ -22,8 +25,6 @@ class ConstConfig(BaseSettings):
     logging_batch_size: int = Field(default=30000)
     redis_msgpack_field: bytes = Field(default=b"c")
 
-    model_config = ConfigDict(extra="ignore")  # type: ignore
-
 
 class EnvConfig(BaseSettings):
     jwt_secret: str = Field()
@@ -31,13 +32,10 @@ class EnvConfig(BaseSettings):
     cache_url: str = Field()
     mq_url: str = Field()
     version: str = Field()
-    const: ConstConfig = ConstConfig(_env_file=".env")  # type: ignore
-
-    model_config = ConfigDict(extra="ignore")  # type: ignore
 
 
-env_config = EnvConfig(_env_file=".env")  # type: ignore
-const = env_config.const
+env_config = EnvConfig()  # pyright: ignore[reportCallIssue]
+const = ConstConfig()
 sqlalchemy_config = SQLAlchemyAsyncConfig(
     connection_string=env_config.database_url,
     before_send_handler="autocommit",

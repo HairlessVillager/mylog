@@ -12,9 +12,8 @@ from litestar.plugins.structlog import StructlogPlugin
 from .config import sqlalchemy_config
 from .controllers import LoggingController, LogQueryController, TokenController
 from .fixture import seed_database
-from .utils import load_dotenv, unify_logging
+from .utils import unify_logging
 
-load_dotenv()
 unify_logging()
 
 
@@ -26,8 +25,6 @@ app = Litestar(
     openapi_config=OpenAPIConfig(
         title="OpenAPI",
         version="latest",
-        # components=[oauth2_project_auth.openapi_components],
-        # security=[oauth2_project_auth.security_requirement],
         use_handler_docstrings=True,
         render_plugins=[ScalarRenderPlugin(version="latest")],
     ),

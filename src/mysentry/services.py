@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timedelta, timezone
-from typing import Sequence
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 import structlog
 from advanced_alchemy.extensions.litestar import (
@@ -11,12 +12,14 @@ from advanced_alchemy.extensions.litestar import (
 )
 from advanced_alchemy.service.typing import BulkModelDictT, ModelDictT, schema_dump
 from msgspec import msgpack
-from redis.typing import EncodableT, FieldT
 from uuid_utils import uuid7
 
 from .cache import cache_client
 from .config import const, password_backend
 from .models import LogRecord, Project, Token
+
+if TYPE_CHECKING:
+    from redis.typing import EncodableT, FieldT
 
 logger = structlog.get_logger()
 
@@ -49,7 +52,7 @@ class TokenService(service.SQLAlchemyAsyncRepositoryService[Token]):
         data["hashed_token"] = hashed_token
         data["plain_token_prefix"] = plain_token[: const.token_prefix]
         if "duration_days" in data:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             data["created_at"] = now
             data["expires_at"] = now + timedelta(days=data["duration_days"])
         db_obj = await super().create(data, **kwargs)
@@ -61,17 +64,16 @@ class TokenService(service.SQLAlchemyAsyncRepositoryService[Token]):
             if project_id := await client.get(key):
                 logger.debug("cache hit", method="query_project_id")
                 return int(project_id)
+            logger.debug("cache miss", method="query_project_id")
+            project_id = await self.querydb_project_id(plain_token)
+            if project_id:
+                await client.set(key, project_id, ex=3600)
             else:
-                logger.debug("cache miss", method="query_project_id")
-                project_id = await self.querydb_project_id(plain_token)
-                if project_id:
-                    await client.set(key, project_id, ex=3600)
-                else:
-                    await client.set(key, 0, ex=5)
-                return project_id
+                await client.set(key, 0, ex=5)
+            return project_id
 
     async def querydb_project_id(self, plain_token: str) -> int | None:
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(UTC)
         db_objs = await super().list(plain_token_prefix=plain_token[: const.token_prefix])
         plain_token_bs = bytes.fromhex(plain_token)
         for db_obj in db_objs:
@@ -91,10 +93,10 @@ class LogService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
     async def _populate_project_id(
         self, data: ModelDictT[LogRecord], project_id: int
     ) -> ModelDictT[LogRecord]:
-        return schema_dump(data) | dict(project_id=project_id)
+        return schema_dump(data) | {"project_id": project_id}
 
     async def _populate_id(self, data: ModelDictT[LogRecord]) -> ModelDictT[LogRecord]:
-        return schema_dump(data) | dict(id=uuid7().bytes)
+        return schema_dump(data) | {"id": uuid7().bytes}
 
     async def create(self, data: ModelDictT[LogRecord], project_id: int, **kwargs) -> LogRecord:
         data = self._populate_project_id(data, project_id)
@@ -113,10 +115,9 @@ class LogService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
     async def create_many_in_queue(
         self, data: BulkModelDictT[LogRecord], project_id: int
     ) -> None:
-        async def populate(row):
+        async def populate(row: ModelDictT[LogRecord]) -> ModelDictT[LogRecord]:
             row = await self._populate_project_id(row, project_id)
-            row = await self._populate_id(row)
-            return row
+            return await self._populate_id(row)
 
         if isinstance(data, Sequence):
             data = [await populate(row) for row in data]

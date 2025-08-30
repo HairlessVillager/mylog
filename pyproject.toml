@@ -22,5 +22,11 @@ test = [
 ]
 
 [tool.ruff]
-lint.extend-select = ["I"]
 line-length = 97
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = ["ANN003", "D1", "RUF012", "COM812", "A002"]
+
+[tool.ruff.lint.flake8-annotations]
+mypy-init-return = true
