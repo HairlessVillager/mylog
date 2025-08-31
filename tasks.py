@@ -81,11 +81,16 @@ class BatchInsertLogging:
             pg_con = cast("PgConnection", raw_con.driver_connection)
             columns = LogRecordDTO.__struct_fields__
             logger.debug("run COPY FROM...")
-            result = await pg_con.copy_records_to_table(  # COPY FROM in sql
-                table_name=LogRecord.__tablename__,
-                records=(astuple(row) for row in data),
-                columns=columns,
-            )
+            try:
+                result = await pg_con.copy_records_to_table(  # COPY FROM in sql
+                    table_name=LogRecord.__tablename__,
+                    records=(astuple(row) for row in data),
+                    columns=columns,
+                )
+            except Exception:
+                logger.debug("run VACUUM...")
+                await pg_con.execute("VACUUM")
+                raise
             tag, count = cast("str", result).split()
             if tag != "COPY":
                 msg = f"COPY FROM unexpectedly returned: {result}"
