@@ -5,18 +5,21 @@ from textwrap import dedent
 
 from advanced_alchemy import base, types
 from advanced_alchemy.types import DateTimeUTC
-from sqlalchemy import Connection, ForeignKey, MetaData, event, text
+from sqlalchemy import Connection, ForeignKey, Index, MetaData, event, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 
 class LogRecord(base.UUIDv7Base):
-    __table_args__ = {
-        "postgresql_partition_by": "HASH (id)",
-    }
-
     timestamp: Mapped[datetime] = mapped_column(index=True)
     content: Mapped[str] = mapped_column(types.JsonB)
     project_id: Mapped[int] = mapped_column(ForeignKey("project.id"), index=True)
+
+    __table_args__ = (
+        Index("ix_log_record_content", content, postgresql_using="gin"),
+        {
+            "postgresql_partition_by": "HASH (id)",
+        },
+    )
 
 
 @event.listens_for(LogRecord.metadata, "after_create")
