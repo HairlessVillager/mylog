@@ -87,7 +87,10 @@ async def seed_redis_bf() -> None:
     async with cache_client() as client, sqlalchemy_config.get_session() as db_session:
         stmt = select(Token.short_hash)
         result = await db_session.scalars(stmt)
-        await client.bf().insert(key=key, items=result.all())
+        if items := result.all():
+            await client.bf().insert(key=key, items=items)
+        else:
+            log.info("no token exists")
 
 
 def token_short_hash(plain_token: bytes) -> bytes:
