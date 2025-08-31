@@ -3,15 +3,16 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from textwrap import dedent
 
-from advanced_alchemy import base, types
+from advanced_alchemy import base
 from advanced_alchemy.types import DateTimeUTC
 from sqlalchemy import Connection, ForeignKey, Index, MetaData, event, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 
 class LogRecord(base.UUIDv7Base):
     timestamp: Mapped[datetime] = mapped_column(index=True)
-    content: Mapped[str] = mapped_column(types.JsonB)
+    content: Mapped[str] = mapped_column(JSONB)
     project_id: Mapped[int] = mapped_column(ForeignKey("project.id"), index=True)
 
     __table_args__ = (

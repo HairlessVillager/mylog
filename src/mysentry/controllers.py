@@ -10,7 +10,7 @@ from advanced_alchemy.extensions.litestar import (
 )
 from advanced_alchemy.extensions.litestar.dto import SQLAlchemyDTO, SQLAlchemyDTOConfig
 from litestar import Controller, Request, get, post
-from litestar.exceptions import TooManyRequestsException
+from litestar.exceptions import TooManyRequestsException, ValidationException
 from litestar.params import Dependency
 from pydantic import BaseModel
 from structlog import get_logger
@@ -19,7 +19,7 @@ from .cache import cache_client
 from .config import const
 from .middlewares import AuthnProject, AuthnToken, LoggingAuthnMiddleware
 from .models import LogRecord, Token
-from .services import LogService, TokenService
+from .services import JSONBComparatorEnum, LogQueryService, LogService, TokenService
 
 if TYPE_CHECKING:
     from advanced_alchemy.filters import FilterTypes
@@ -53,15 +53,17 @@ class TokenListResultItem(SQLAlchemyDTO[Token]):
 
 class LogQueryController(Controller):
     path = "/log/query"
-    dependencies = providers.create_service_dependencies(
-        LogService, "log_service"
-    ) | providers.create_filter_dependencies(
-        {
-            "pagination_type": "limit_offset",
-            "pagination_size": 50,
-            "sort_field": "timestamp",
-            "sort_order": "desc",
-        },
+    dependencies = (
+        providers.create_service_dependencies(LogService, "log_service")
+        | providers.create_service_dependencies(LogQueryService, "log_query_service")
+        | providers.create_filter_dependencies(
+            {
+                "pagination_type": "limit_offset",
+                "pagination_size": 100,
+                "sort_field": "timestamp",
+                "sort_order": "desc",
+            },
+        )
     )
     return_dto = LogDetailsResult
 
@@ -75,11 +77,24 @@ class LogQueryController(Controller):
     @get()
     async def log_list(
         self,
-        log_service: LogService,
+        log_query_service: LogQueryService,
+        project_id: int,
         filters: Annotated[list[FilterTypes], Dependency(skip_validation=True)],
+        comp: JSONBComparatorEnum | None = None,
+        argument: str | None = None,
     ) -> service.OffsetPagination[LogRecord]:
-        results, total = await log_service.list_and_count(*filters)
-        return log_service.to_schema(data=results, total=total, filters=filters)
+        if comp is None and argument is None:
+            logger.debug("normal query")
+            data, total = await log_query_service.list_and_count(*filters)
+            return log_query_service.to_schema(data=data, total=total, filters=filters)
+        if comp and argument:
+            logger.debug("complex query")
+            data, total = await log_query_service.query_jsonb(
+                project_id=project_id, filters=filters, comp=comp, argument=argument
+            )
+            return log_query_service.to_schema(data=data, total=total, filters=filters)
+        msg = "both 'comp' and 'argument' should be present or not present at the same time"
+        raise ValidationException(msg)
 
 
 class LoggingController(Controller):

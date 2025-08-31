@@ -4,8 +4,9 @@ import itertools
 import secrets
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 from textwrap import dedent
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 import structlog
 from advanced_alchemy.extensions.litestar import (
@@ -14,7 +15,8 @@ from advanced_alchemy.extensions.litestar import (
 )
 from advanced_alchemy.service.typing import BulkModelDictT, ModelDictT, schema_dump
 from msgspec import msgpack
-from sqlalchemy import text
+from sqlalchemy import func, select, text
+from sqlalchemy.dialects.postgresql import JSONB
 from uuid_utils import uuid7
 
 from .cache import cache_client
@@ -23,6 +25,8 @@ from .models import LogRecord, Project, Token
 from .utils import token_short_hash
 
 if TYPE_CHECKING:
+    from advanced_alchemy.filters import FilterTypes
+    from litestar.params import Dependency
     from redis.typing import EncodableT, FieldT
 
 logger = structlog.get_logger()
@@ -159,3 +163,66 @@ class LogService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
                     const.redis_msgpack_field: msgpack.encode(data)
                 }
                 await client.xadd(const.logging_stream_key, fields)
+
+
+class JSONBComparatorEnum(str, Enum):
+    # default GIN
+    has_key = "has_key"
+    """jsonb ? text -> boolean"""
+    has_any = "has_any"
+    """jsonb ?| text[] -> boolean"""
+    has_all = "has_all"
+    """jsonb ?& text[] -> boolean"""
+
+    # default GIN, GIN with jsonb_path_ops
+    contained_by = "contained_by"
+    """jsonb <@ jsonb -> boolean"""
+    contains = "contains"
+    """jsonb @> jsonb -> boolean"""
+    path_exists = "path_exists"
+    """jsonb @? jsonpath -> boolean"""
+    path_match = "path_match"
+    """jsonb @@ jsonpath -> boolean"""
+
+
+class LogQueryService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
+    class Repo(repository.SQLAlchemyAsyncRepository[LogRecord]):
+        model_type = LogRecord
+
+    repository_type = Repo
+
+    async def query_jsonb(
+        self,
+        filters: Annotated[list[FilterTypes], Dependency(skip_validation=True)],
+        project_id: int,
+        comp: JSONBComparatorEnum,
+        argument: str,
+    ) -> tuple[list[LogRecord], int]:
+        stmt = select(LogRecord)
+        stmt = stmt.where(LogRecord.project_id == project_id)
+        jsonb = LogRecord.__table__.c.content
+        comper = JSONB.Comparator(jsonb)
+        match comp:
+            case JSONBComparatorEnum.has_key:
+                stmt = stmt.where(comper.has_key(argument))
+            case JSONBComparatorEnum.has_any:
+                stmt = stmt.where(comper.has_any(func.string_to_array(argument, ",")))
+            case JSONBComparatorEnum.has_all:
+                stmt = stmt.where(comper.has_all(func.string_to_array(argument, ",")))
+            case JSONBComparatorEnum.contained_by:
+                stmt = stmt.where(comper.contained_by(func.jsonb(argument)))
+            case JSONBComparatorEnum.contains:
+                stmt = stmt.where(comper.contains(func.jsonb(argument)))
+            case JSONBComparatorEnum.path_exists:
+                stmt = stmt.where(comper.path_exists(func.jsonpath(argument)))
+            case JSONBComparatorEnum.path_match:
+                stmt = stmt.where(comper.path_match(func.jsonpath(argument)))
+        for f in filters:
+            stmt = f.append_to_statement(stmt, LogRecord)
+        logger.info(stmt)
+        repo = cast("repository.SQLAlchemyAsyncRepository", self.repository)
+        repo = repository.SQLAlchemyAsyncQueryRepository(session=repo.session)
+        rows, total = await repo.list_and_count(stmt)
+        logger.info(rows)
+        rows = cast("list[LogRecord]", rows)
+        return rows, total
