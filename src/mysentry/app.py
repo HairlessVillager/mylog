@@ -11,14 +11,14 @@ from litestar.plugins.structlog import StructlogConfig, StructlogPlugin
 
 from .config import sqlalchemy_config, struct_logging_config
 from .controllers import LoggingController, LogQueryController, TokenController
-from .utils import seed_database, unify_logging
+from .utils import seed_database, seed_redis_bf, unify_logging
 
 unify_logging()
 
 
 app = Litestar(
     [LoggingController, LogQueryController, TokenController],
-    on_startup=[seed_database],
+    on_startup=[seed_database, seed_redis_bf],
     plugins=[
         SQLAlchemyPlugin(config=sqlalchemy_config),
         StructlogPlugin(StructlogConfig(struct_logging_config)),

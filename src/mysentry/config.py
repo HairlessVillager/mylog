@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import redis.asyncio as redis
 import structlog
+import structlog.dev as sldev
 from advanced_alchemy.extensions.litestar import (
     AsyncSessionConfig,
     EngineConfig,
@@ -16,6 +18,15 @@ from orjson import dumps as orjson_dumps
 from pwdlib.hashers.argon2 import Argon2Hasher as PwdlibArgon2Hasher
 from pydantic import Field
 from pydantic_settings import BaseSettings
+
+__all__ = [
+    "const",
+    "env_config",
+    "password_backend",
+    "redis_pool",
+    "sqlalchemy_config",
+    "struct_logging_config",
+]
 
 load_dotenv()
 
@@ -54,13 +65,82 @@ redis_pool = redis.ConnectionPool.from_url(env_config.cache_url)
 password_backend = PwdlibHasher(hasher=PwdlibArgon2Hasher())
 
 
-if env_config.debug:
-    struct_logging_config = StructLoggingConfig(
+def _debug_logging_config() -> StructLoggingConfig:
+    def truncate_long_value(val: Any) -> str:  # noqa: ANN401
+        use_str = isinstance(val, str) and not (
+            set(val) & {" ", "\t", "=", "\r", "\n", '"', "'"}
+        )
+        s = val if use_str else repr(val)
+        if len(s) < 100:  # noqa: PLR2004
+            return s
+        return s[:40] + "......" + s[-40:]
+
+    def private_event_filter(
+        _logger: logging.Logger, _name: str, event_dict: structlog.typing.EventDict
+    ) -> structlog.typing.EventDict:
+        return {k: v for k, v in event_dict.items() if not k.startswith("_")}
+
+    def location_compositer(
+        _logger: logging.Logger, _name: str, event_dict: structlog.typing.EventDict
+    ) -> structlog.typing.EventDict:
+        module = event_dict.pop("module", "???")
+        lineno = event_dict.pop("lineno", "???")
+        func_name = event_dict.pop("func_name", "???")
+        location = f"{func_name}@{module}:{lineno}"
+        event_dict["location"] = location
+        return event_dict
+
+    level_to_color = sldev.ConsoleRenderer.get_default_level_styles().items()
+    level_to_color = {k: v + sldev.BRIGHT for k, v in level_to_color}
+    columns = [
+        sldev.Column(
+            "",
+            sldev.KeyValueColumnFormatter(
+                key_style=sldev.CYAN,
+                value_style=sldev.MAGENTA,
+                reset_style=sldev.RESET_ALL,
+                value_repr=truncate_long_value,
+                width=0,
+            ),
+        ),
+        sldev.Column(
+            "timestamp",
+            sldev.KeyValueColumnFormatter(
+                key_style=None,
+                value_style=sldev.DIM,
+                reset_style=sldev.RESET_ALL,
+                value_repr=str,
+            ),
+        ),
+        sldev.Column(
+            "level",
+            sldev.LogLevelColumnFormatter(level_to_color, reset_style=sldev.RESET_ALL),
+        ),
+        sldev.Column(
+            "event",
+            sldev.KeyValueColumnFormatter(
+                key_style=None,
+                value_style=sldev.BRIGHT,
+                reset_style=sldev.RESET_ALL,
+                value_repr=str,
+            ),
+        ),
+        sldev.Column(
+            "location",
+            sldev.KeyValueColumnFormatter(
+                key_style=None,
+                value_style=sldev.CYAN,
+                reset_style=sldev.RESET_ALL,
+                value_repr=str,
+            ),
+        ),
+    ]
+    return StructLoggingConfig(
         processors=[
             structlog.contextvars.merge_contextvars,
             structlog.processors.add_log_level,
             structlog.processors.StackInfoRenderer(),
-            structlog.dev.set_exc_info,
+            sldev.set_exc_info,
             structlog.processors.TimeStamper(fmt="%Y-%m-%d %H:%M:%S", utc=False),
             structlog.processors.CallsiteParameterAdder(
                 [
@@ -68,16 +148,21 @@ if env_config.debug:
                     structlog.processors.CallsiteParameter.LINENO,
                     structlog.processors.CallsiteParameter.FUNC_NAME,
                 ],
+                additional_ignores=["config"],
             ),
-            structlog.dev.ConsoleRenderer(),
+            private_event_filter,
+            location_compositer,
+            sldev.ConsoleRenderer(columns=columns),
         ],
         wrapper_class=structlog.make_filtering_bound_logger(logging.NOTSET),
         context_class=dict,  # pyright: ignore[reportArgumentType]
         logger_factory=structlog.PrintLoggerFactory(),
         cache_logger_on_first_use=False,
     )
-else:
-    struct_logging_config = StructLoggingConfig(
+
+
+def _prod_logging_config() -> StructLoggingConfig:
+    return StructLoggingConfig(
         cache_logger_on_first_use=True,
         wrapper_class=structlog.make_filtering_bound_logger(logging.INFO),
         processors=[
@@ -89,3 +174,6 @@ else:
         ],
         logger_factory=structlog.BytesLoggerFactory(),
     )
+
+
+struct_logging_config = _debug_logging_config() if env_config.debug else _prod_logging_config()

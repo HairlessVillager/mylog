@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError as DuplicateKeyError
 from structlog import get_logger
 
 from .cache import cache_client
-from .config import const, sqlalchemy_config
+from .config import const, sqlalchemy_config, struct_logging_config
 from .models import Project, Token
 
 logger = get_logger()
@@ -33,12 +33,19 @@ def unify_logging() -> None:
     # apply monkey patch for some loggers
     class StructlogHandler(logging.Handler):
         def __init__(self, module: str):
-            self.logger = logger.bind(module=module, lineno="?", func_name="?")
+            self._module = module
+            get_logger = struct_logging_config.configure()
+            self._logger = get_logger()
             super().__init__()
 
-        def handle(self, record: logging.LogRecord) -> None:
+        def emit(self, record: logging.LogRecord) -> None:
             level = record.levelname.lower()
-            log = getattr(self.logger, level)
+            record.module = f"{self._module}:{record.module}"
+            _logger = self._logger.bind(  # pyright: ignore[reportAttributeAccessIssue]
+                _from_structlog=False,
+                _record=record,
+            )
+            log = getattr(_logger, level)
             log(record.msg % record.args)
 
     def patched_addHandler(*_args, **_kwargs) -> None:  # noqa: ANN002, N802
@@ -53,8 +60,8 @@ def unify_logging() -> None:
 
 
 async def seed_database() -> None:
-    log = logger
-    log.info("Seeding database...")
+    log = logger.bind()
+    log.info("seeding database...")
     fixtures_path = Path(__file__).parent.parent.parent / "fixtures"
     filename_models = [
         ("project", Project),
@@ -62,20 +69,20 @@ async def seed_database() -> None:
     async with sqlalchemy_config.get_session() as db_session:
         for filename, Model in filename_models:  # noqa: N806
             try:
-                log.info("Attempting to load fixtures from %s/%s.json", fixtures_path, filename)
+                log.info("attempting to load fixtures from %s/%s.json", fixtures_path, filename)
                 data = await open_fixture_async(fixtures_path, filename)
-                log.info("Loaded %s items from fixture", len(data))
+                log.info("loaded %s items from fixture", len(data))
                 db_session.add_all(Model(**item) for item in data)
                 await db_session.commit()
             except DuplicateKeyError:
-                log.info("Row exists, ignored")
+                log.info("row exists, ignored")
             finally:
                 await db_session.rollback()
 
 
 async def seed_redis_bf() -> None:
     log = logger.bind()
-    log.info("Seeding redis bloom filter...")
+    log.info("seeding redis bloom filter...")
     key = const.token_bf_key
     async with cache_client() as client, sqlalchemy_config.get_session() as db_session:
         stmt = select(Token.short_hash)

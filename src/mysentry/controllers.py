@@ -65,14 +65,14 @@ class LogQueryController(Controller):
     )
     return_dto = LogDetailsResult
 
-    @get("/{id:uuid}")
+    @get("{id:uuid}")
     async def log_get(self, log_service: LogService, id: UUID) -> None | LogRecord:
         db_obj = await log_service.get_one_or_none(id=id)
         if db_obj:
             return log_service.to_schema(db_obj)
         return None
 
-    @get("/")
+    @get()
     async def log_list(
         self,
         log_service: LogService,
@@ -83,7 +83,7 @@ class LogQueryController(Controller):
 
 
 class LoggingController(Controller):
-    url = "/log"
+    path = "/log"
     dependencies = providers.create_service_dependencies(LogService, "log_service")
     middleware = [LoggingAuthnMiddleware]
 
@@ -103,7 +103,7 @@ class LoggingController(Controller):
             await client.incr(key, amount)
             return
 
-    @post("/", status_code=204)
+    @post(status_code=204)
     async def log_create(
         self,
         request: Request[AuthnProject, AuthnToken, State],
@@ -125,18 +125,19 @@ class LoggingController(Controller):
 
 
 class TokenController(Controller):
+    path = "/token"
     dependencies = providers.create_service_dependencies(TokenService, "token_service")
 
-    @post("/token")
+    @post()
     async def token_create(
         self,
         token_service: TokenService,
         data: TokenCreate,
     ) -> TokenCreateResult:
-        token, _ = await token_service.create(data)
+        token, _ = await token_service.create_with_plain(data)
         return TokenCreateResult(token=token)
 
-    @get("/token", return_dto=TokenListResultItem)
+    @get(return_dto=TokenListResultItem)
     async def token_list(
         self, token_service: TokenService, project_id: int
     ) -> service.OffsetPagination[Token]:

@@ -41,7 +41,7 @@ class TokenService(service.SQLAlchemyAsyncRepositoryService[Token]):
     def get_token_cache_key(self, plain_token: bytes) -> bytes:
         return b"cache:token:" + plain_token
 
-    async def create(
+    async def create_with_plain(
         self,
         data: ModelDictT[Token],
         **kwargs,
@@ -109,14 +109,16 @@ class LogService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
     async def _populate_id(self, data: ModelDictT[LogRecord]) -> ModelDictT[LogRecord]:
         return schema_dump(data) | {"id": uuid7().bytes}
 
-    async def create(self, data: ModelDictT[LogRecord], project_id: int, **kwargs) -> LogRecord:
+    async def create_with_project_id(
+        self, data: ModelDictT[LogRecord], project_id: int, **kwargs
+    ) -> LogRecord:
         data = self._populate_project_id(data, project_id)
         return await super().create(data, **kwargs)
 
     async def create_in_queue(self, data: ModelDictT[LogRecord], project_id: int) -> None:
         return await self.create_many_in_queue([data], project_id)
 
-    async def create_many(
+    async def create_many_with_project_id(
         self, data: BulkModelDictT[LogRecord], project_id: int, **kwargs
     ) -> Sequence[LogRecord]:
         if isinstance(data, Sequence):
