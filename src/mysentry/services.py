@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import itertools
 import secrets
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from textwrap import dedent
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 from advanced_alchemy.extensions.litestar import (
@@ -12,6 +14,7 @@ from advanced_alchemy.extensions.litestar import (
 )
 from advanced_alchemy.service.typing import BulkModelDictT, ModelDictT, schema_dump
 from msgspec import msgpack
+from sqlalchemy import text
 from uuid_utils import uuid7
 
 from .cache import cache_client
@@ -106,8 +109,8 @@ class LogService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
     ) -> ModelDictT[LogRecord]:
         return schema_dump(data) | {"project_id": project_id}
 
-    async def _populate_id(self, data: ModelDictT[LogRecord]) -> ModelDictT[LogRecord]:
-        return schema_dump(data) | {"id": uuid7().bytes}
+    async def _populate_id(self, data: dict[str, Any], project_id: int) -> ModelDictT[LogRecord]:
+        return data | {"id": uuid7().bytes, "project_id": project_id}
 
     async def create_with_project_id(
         self, data: ModelDictT[LogRecord], project_id: int, **kwargs
@@ -125,15 +128,32 @@ class LogService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
             data = [self._populate_project_id(row, project_id) for row in data]
         return await super().create_many(data, **kwargs)
 
+    async def _check_jsons(self, data: Sequence[ModelDictT[LogRecord]]) -> list[dict[str, Any]]:
+        repo = cast("repository.SQLAlchemyAsyncRepository", self.repository)
+        placeholders = ", ".join([f"(:p{i})" for i in range(len(data))])
+        stmt = dedent(f"""\
+            SELECT j IS JSON
+            FROM (VALUES {placeholders}) AS _(j)
+        """)  # noqa: S608
+        stmt = text(stmt)
+        params = {f"p{i}": row.content for i, row in enumerate(data)}  # pyright: ignore[reportAttributeAccessIssue]
+        result = await repo.session.execute(stmt, params)
+        filtered = itertools.compress(data, result.scalars().all())
+        return [schema_dump(row) for row in filtered]
+
     async def create_many_in_queue(
         self, data: BulkModelDictT[LogRecord], project_id: int
     ) -> None:
-        async def populate(row: ModelDictT[LogRecord]) -> ModelDictT[LogRecord]:
-            row = await self._populate_project_id(row, project_id)
-            return await self._populate_id(row)
-
+        if not data:
+            logger.debug("no data")
+            return
         if isinstance(data, Sequence):
-            data = [await populate(row) for row in data]
+            data = await self._check_jsons(data)
+            data = [await self._populate_id(row, project_id) for row in data]
+            logger.debug(data)
+            if not data:
+                logger.debug("no data after filtering")
+                return
             async with cache_client() as client:
                 fields: dict[FieldT, EncodableT] = {
                     const.redis_msgpack_field: msgpack.encode(data)
