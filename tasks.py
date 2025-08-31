@@ -57,10 +57,19 @@ class BatchInsertLogging:
             streams=self.last_ids, count=const.logging_batch_size
         )
         for stream_key, message in result:
+            message_id = None
             for message_id, message_data in message:  # noqa: B007
                 messages.extend(self.decoder.decode(message_data[const.redis_msgpack_field]))
+            logger.debug(
+                "last id: %s => %s",
+                stream_key,
+                message_id,
+                stream_key=stream_key,
+                message_id=message_id,
+            )
+            if message_id is None:
+                continue
             self.last_ids[stream_key] = message_id
-            logger.debug("redis stream last id", stream_key=stream_key, message_id=message_id)
         logger.debug("last_ids (after): %s", self.last_ids)
         logger.info("read %s messages from Redis Stream", len(messages), rcount=len(messages))
         return messages
