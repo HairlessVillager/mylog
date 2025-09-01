@@ -27,7 +27,7 @@ line-length = 97
 
 [tool.ruff.lint]
 select = ["ALL"]
-ignore = ["ANN003", "D1", "RUF012", "COM812", "A002", "D203", "D212"]
+ignore = ["ANN003", "D1", "RUF012", "COM812", "A002", "D203", "D212", "B008"]
 
 [tool.ruff.lint.flake8-annotations]
 mypy-init-return = true
