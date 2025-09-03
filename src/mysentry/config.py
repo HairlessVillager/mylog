@@ -38,7 +38,7 @@ class ConstConfig(BaseSettings):
     http_token_header: str = Field(default="X-API-KEY")
     logging_stream_key: bytes = Field(default=b"logging")
     logging_batch_interval_ms: int = Field(default=1000)
-    logging_batch_size: int = Field(default=30000)
+    logging_batch_size: int = Field(default=10000)
     redis_msgpack_field: bytes = Field(default=b"c")
     token_bf_key: bytes = Field(default=b"tokenbf")
 

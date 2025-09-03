@@ -176,6 +176,7 @@ class LogQueryService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
     ) -> tuple[list[LogRecord], int]:
         stmt = select(LogRecord)
         stmt = stmt.where(LogRecord.project_id == project_id)
+        stmt = stmt.order_by(LogRecord.timestamp)
         for f in filters:
             stmt = f.append_to_statement(stmt, LogRecord)
         logger.debug(stmt)

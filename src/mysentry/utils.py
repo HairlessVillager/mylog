@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import logging
+from datetime import datetime
 from pathlib import Path
 
+import orjson
 from advanced_alchemy.utils.fixtures import open_fixture_async
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError as DuplicateKeyError
 from structlog import get_logger
 
 from .cache import cache_client
 from .config import const, sqlalchemy_config, struct_logging_config
-from .models import Project, Token
+from .models import LogRecord, Project, Token
 
 logger = get_logger()
 
@@ -63,21 +66,50 @@ async def seed_database() -> None:
     log = logger.bind()
     log.info("seeding database...")
     fixtures_path = Path(__file__).parent.parent.parent / "fixtures"
-    filename_models = [
-        ("project", Project),
+    filename_model_rowmappers = [
+        ("project", Project, lambda x: x),
+        (
+            "token",
+            Token,
+            lambda x: x
+            | {
+                "created_at": datetime.fromisoformat(x["created_at"]),
+                "expires_at": datetime.fromisoformat(x["expires_at"]),
+                "short_hash": bytes.fromhex(x["short_hash"]),
+            },
+        ),
+        (
+            "log_record",
+            LogRecord,
+            lambda x: x
+            | {
+                "timestamp": datetime.fromisoformat(x["timestamp"]),
+                "content": orjson.loads(x["content"]),
+            },
+        ),
     ]
     async with sqlalchemy_config.get_session() as db_session:
-        for filename, Model in filename_models:  # noqa: N806
+        for filename, Model, rowmapper in filename_model_rowmappers:  # noqa: N806
+            log.info("seeding %s", Model.__tablename__)
+            count = await db_session.execute(select(func.count(1)).select_from(Model))
+            count = count.scalar_one()
+            if count:
+                log.info("row exists (count=%s), ignored", count)
+                continue
+            log.info("attempting to load fixtures from %s/%s.json", fixtures_path, filename)
+            data = await open_fixture_async(fixtures_path, filename)
+            log.info("loaded %s items from fixture", len(data))
             try:
-                log.info("attempting to load fixtures from %s/%s.json", fixtures_path, filename)
-                data = await open_fixture_async(fixtures_path, filename)
-                log.info("loaded %s items from fixture", len(data))
-                db_session.add_all(Model(**item) for item in data)
+                for batch in itertools.batched(data, n=const.logging_batch_size, strict=False):
+                    db_session.add_all(Model(**rowmapper(item)) for item in batch)
+                    await db_session.flush()
+                    db_session.expunge_all()
                 await db_session.commit()
             except DuplicateKeyError:
-                log.info("row exists, ignored")
+                log.info("row exists (DuplicateKeyError) ignored")
             finally:
                 await db_session.rollback()
+    log.info("seeding database...done")
 
 
 async def seed_redis_bf() -> None:
@@ -91,6 +123,7 @@ async def seed_redis_bf() -> None:
             await client.bf().insert(key=key, items=items)
         else:
             log.info("no token exists")
+    log.info("seeding redis bloom filter...done")
 
 
 def token_short_hash(plain_token: bytes) -> bytes:
