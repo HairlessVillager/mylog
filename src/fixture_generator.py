@@ -1,29 +1,25 @@
-# noqa: INP001
-import hashlib
 import json
 import random
-import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
-from advanced_alchemy.types.password_hash.pwdlib import PwdlibHasher
-from pwdlib.hashers.argon2 import Argon2Hasher as PwdlibArgon2Hasher
 from uuid_utils import uuid7
 
-password_backend = PwdlibHasher(hasher=PwdlibArgon2Hasher())
+from src.mysentry.config import password_backend
+from src.mysentry.utils import token_short_hash
 
+fixtures_path = Path(__file__).parent.parent / "fixtures"
 
-# 模拟项目ID列表
-PROJECT_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+# region log_record
 
-# 日志级别
+PROJECT_IDS = list(range(100))
+
 LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
-# 模拟用户ID列表
 USER_IDS = [f"user_{i:03d}" for i in range(1, 51)]
 
-# 模拟API端点
 API_ENDPOINTS = [
     "/api/v1/users",
     "/api/v1/products",
@@ -35,7 +31,6 @@ API_ENDPOINTS = [
     "/api/v1/reports",
 ]
 
-# 模拟错误消息
 ERROR_MESSAGES = [
     "Database connection failed",
     "Timeout while processing request",
@@ -47,7 +42,6 @@ ERROR_MESSAGES = [
     "Memory allocation error",
 ]
 
-# 模拟成功消息
 SUCCESS_MESSAGES = [
     "Request processed successfully",
     "User created successfully",
@@ -65,16 +59,12 @@ def generate_log_record() -> dict[str, Any]:
         seconds=random.randint(0, 59),  # noqa: S311
     )
 
-    # 随机选择项目ID
     project_id = random.choice(PROJECT_IDS)  # noqa: S311
 
-    # 随机选择日志级别
     log_level = random.choice(LOG_LEVELS)  # noqa: S311
 
-    # 根据日志级别生成不同的内容
     if log_level in ["ERROR", "CRITICAL"]:
         message = random.choice(ERROR_MESSAGES)  # noqa: S311
-        # 添加错误详情
         content = {
             "level": log_level,
             "message": message,
@@ -98,7 +88,6 @@ def generate_log_record() -> dict[str, Any]:
             "duration_ms": random.randint(10, 1000),  # noqa: S311
         }
 
-        # 为DEBUG日志添加更多细节
         if log_level == "DEBUG":
             content["details"] = {
                 "variables": {f"var_{i}": random.randint(1, 100) for i in range(3)},  # noqa: S311
@@ -107,7 +96,6 @@ def generate_log_record() -> dict[str, Any]:
                 ),
             }
 
-    # 随机添加一些额外字段
     if random.random() > 0.7:  # noqa: PLR2004, S311
         content["metadata"] = {
             "host": f"server-{random.randint(1, 20)}",  # noqa: S311
@@ -136,7 +124,7 @@ def generate_stack_trace() -> str:
         )
         stack_trace.append(f'  File "{file}", line {line}, in {func}')
 
-        if i == 0:  # 最后一行是错误位置
+        if i == 0:
             error_type = random.choice(  # noqa: S311
                 ["ConnectionError", "ValueError", "TypeError", "TimeoutError"]
             )
@@ -146,19 +134,58 @@ def generate_stack_trace() -> str:
 
 
 def generate_log_data(num_records: int = 1000) -> list[dict[str, Any]]:
-    data = []
-    for i in range(num_records):
-        if i % 10000 == 0:
-            print(i)
-        data.append(generate_log_record())  # noqa: PERF401
-
-    # 按时间戳排序
-    data.sort(key=lambda x: x["timestamp"])
-
-    return data
+    return [generate_log_record() for _ in range(num_records)]
 
 
 log_record_data = generate_log_data(1000_000)
 
-with open("log_record.json", "w") as f:
+with (fixtures_path / "log_record.json").open("w") as f:
     json.dump(log_record_data, f)
+
+
+# region project
+
+project_data = [{"id": i + 1, "name": f"project-test-{i + 1}"} for i in range(100)]
+with (fixtures_path / "project.json").open("w") as f:
+    json.dump(project_data, f)
+
+# region token
+
+
+def generate_random_bytes(length: int = 32) -> bytes:
+    return bytes([random.randint(0, 255) for _ in range(length)])  # noqa: S311
+
+
+token_data = []
+raw_token_data = []
+for project_id_ in range(100):
+    project_id = project_id_ + 1
+    for idx in range(10):
+        raw_token = generate_random_bytes(32)
+        hashed_token = password_backend.hash(raw_token)
+        short_hash = token_short_hash(raw_token)
+        name = f"test-token-p{project_id:3}i{idx:3}"
+        now = datetime.now(UTC)
+        created_at = now
+        expires_at = now + timedelta(days=30)
+        token_data.append(
+            {
+                "hashed_token": hashed_token,
+                "short_hash": short_hash.hex(),
+                "name": name,
+                "created_at": created_at.isoformat(),
+                "expires_at": expires_at.isoformat(),
+                "project_id": project_id,
+            }
+        )
+        raw_token_data.append(
+            {
+                "name": name,
+                "raw_token": raw_token.hex(),
+                "project_id": project_id,
+            }
+        )
+with (fixtures_path / "token.json").open("w") as f:
+    json.dump(token_data, f)
+with (fixtures_path / "raw_token.json").open("w") as f:
+    json.dump(raw_token_data, f)
