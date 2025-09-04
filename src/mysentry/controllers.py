@@ -11,7 +11,7 @@ from advanced_alchemy.extensions.litestar import (
 from advanced_alchemy.extensions.litestar.dto import SQLAlchemyDTO, SQLAlchemyDTOConfig
 from litestar import Controller, Request, get, post
 from litestar.di import Provide
-from litestar.exceptions import TooManyRequestsException
+from litestar.exceptions import NotFoundException, TooManyRequestsException
 from pydantic import BaseModel
 from structlog import get_logger
 
@@ -87,11 +87,11 @@ class LogQueryController(Controller):
             return
 
     @get("{id:uuid}")
-    async def log_get(self, log_service: LogService, id: UUID) -> None | LogRecord:
+    async def log_get(self, log_service: LogService, id: UUID) -> LogRecord:
         db_obj = await log_service.get_one_or_none(id=id)
         if db_obj:
             return log_service.to_schema(db_obj)
-        return None
+        raise NotFoundException
 
     @get()
     async def log_list(
