@@ -70,6 +70,22 @@ class LogQueryController(Controller):
     )
     return_dto = LogDetailsResult
 
+    def get_rate_limit_key(self, project_id: int) -> str:
+        return f"ratelimit:logquery:{project_id}"
+
+    async def rate_limit_guard(self, project_id: int) -> None:
+        key = self.get_rate_limit_key(project_id)
+        async with cache_client() as client:
+            count = await client.get(key)
+            logger.debug("rate count of %s: %s", key, count)
+            if count is None:
+                await client.set(key, 1, ex=60)
+                return
+            if int(count) + 1 >= const.log_query_rate_limit_pre_minute:
+                raise TooManyRequestsException
+            await client.incr(key, 1)
+            return
+
     @get("{id:uuid}")
     async def log_get(self, log_service: LogService, id: UUID) -> None | LogRecord:
         db_obj = await log_service.get_one_or_none(id=id)
@@ -86,6 +102,7 @@ class LogQueryController(Controller):
         timestamp_filter: BeforeAfter,
         content_filter: JSONBFilter,
     ) -> service.OffsetPagination[LogRecord]:
+        await self.rate_limit_guard(project_id)
         filters = [pagination_filter, timestamp_filter, content_filter]
         logger.info(filters)
         data, total = await log_query_service.query_jsonb(project_id=project_id, filters=filters)
