@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime  # noqa: TC003
+from random import randint
 from typing import TYPE_CHECKING
 from uuid import UUID  # noqa: TC003
 
@@ -79,7 +80,7 @@ class LogQueryController(Controller):
             count = await client.get(key)
             logger.debug("rate count of %s: %s", key, count)
             if count is None:
-                await client.set(key, 1, ex=60)
+                await client.set(key, 1, ex=randint(45, 75))  # noqa: S311
                 return
             if int(count) + 1 >= const.log_query_rate_limit_pre_minute:
                 raise TooManyRequestsException

@@ -4,6 +4,7 @@ import itertools
 import secrets
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from random import randint
 from textwrap import dedent
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
@@ -86,7 +87,7 @@ class TokenService(service.SQLAlchemyAsyncRepositoryService[Token]):
                 short_hash=short_hash, plain_token=plain_token
             )
             if project_id:
-                await client.set(key, project_id, ex=3600)
+                await client.set(key, project_id, ex=randint(3200, 4000))  # noqa: S311
             return project_id
 
     async def querydb_project_id(self, short_hash: bytes, plain_token: bytes) -> int | None:
