@@ -155,12 +155,29 @@ class TokenController(Controller):
     path = "/token"
     dependencies = providers.create_service_dependencies(TokenService, "token_service")
 
+    def get_rate_limit_key(self, project_id: int) -> str:
+        return f"ratelimit:token:{project_id}"
+
+    async def rate_limit_guard(self, project_id: int) -> None:
+        key = self.get_rate_limit_key(project_id)
+        async with cache_client() as client:
+            count = await client.get(key)
+            logger.debug("rate count of %s: %s", key, count)
+            if count is None:
+                await client.set(key, 1, ex=60)
+                return
+            if int(count) + 1 >= const.token_rate_limit_pre_minute:
+                raise TooManyRequestsException
+            await client.incr(key, 1)
+            return
+
     @post()
     async def token_create(
         self,
         token_service: TokenService,
         data: TokenCreate,
     ) -> TokenCreateResult:
+        await self.rate_limit_guard(data.project_id)
         token, _ = await token_service.create_with_plain(data)
         return TokenCreateResult(token=token)
 

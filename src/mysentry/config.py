@@ -36,6 +36,7 @@ class ConstConfig(BaseSettings):
     token_short_hash_length: int = Field(default=8)
     logging_rate_limit_pre_minute: int = Field(default=60000)
     log_query_rate_limit_pre_minute: int = Field(default=30)
+    token_rate_limit_pre_minute: int = Field(default=3)
     http_token_header: str = Field(default="X-API-KEY")
     logging_stream_key: bytes = Field(default=b"logging")
     logging_batch_interval_ms: int = Field(default=1000)
