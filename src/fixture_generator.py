@@ -164,7 +164,7 @@ for project_id_ in range(100):
         raw_token = generate_random_bytes(32)
         hashed_token = password_backend.hash(raw_token)
         short_hash = token_short_hash(raw_token)
-        name = f"test-token-p{project_id:3}i{idx:3}"
+        name = f"test-token-p{project_id:03d}i{idx:03d}"
         now = datetime.now(UTC)
         created_at = now
         expires_at = now + timedelta(days=30)
