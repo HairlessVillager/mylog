@@ -35,6 +35,36 @@ if TYPE_CHECKING:
 logger = get_logger()
 
 
+class RateLimitMixin:
+    def get_rate_limit_key(self, operation: str, project_id: int) -> str:
+        return f"ratelimit:{operation}:{project_id}"
+
+    async def rate_limit_guard(
+        self,
+        operation: str,
+        project_id: int,
+        amount: int = 1,
+        *,
+        rate_limit: int,
+        expire_time: int | tuple[int, int],
+    ) -> None:
+        key = self.get_rate_limit_key(operation, project_id)
+        async with cache_client() as client:
+            count = await client.get(key)
+            logger.debug("rate count of %s: %s", key, count)
+            if count is None:
+                if isinstance(expire_time, tuple):
+                    ex = randint(expire_time[0], expire_time[1])  # noqa: S311
+                else:
+                    ex = expire_time
+                await client.set(key, amount, ex=ex)
+                return
+            if int(count) + amount >= rate_limit:
+                raise TooManyRequestsException
+            await client.incr(key, amount)
+            return
+
+
 class LogCreate(BaseModel):
     timestamp: datetime
     content: str
@@ -58,7 +88,7 @@ class TokenListResultItem(SQLAlchemyDTO[Token]):
     config = SQLAlchemyDTOConfig(include={"id", "name", "created_at", "expires_at"})
 
 
-class LogQueryController(Controller):
+class LogQueryController(RateLimitMixin, Controller):
     path = "/log/query"
     dependencies = (
         providers.create_service_dependencies(LogService, "log_service")
@@ -70,22 +100,6 @@ class LogQueryController(Controller):
         }
     )
     return_dto = LogDetailsResult
-
-    def get_rate_limit_key(self, project_id: int) -> str:
-        return f"ratelimit:logquery:{project_id}"
-
-    async def rate_limit_guard(self, project_id: int) -> None:
-        key = self.get_rate_limit_key(project_id)
-        async with cache_client() as client:
-            count = await client.get(key)
-            logger.debug("rate count of %s: %s", key, count)
-            if count is None:
-                await client.set(key, 1, ex=randint(45, 75))  # noqa: S311
-                return
-            if int(count) + 1 >= const.log_query_rate_limit_pre_minute:
-                raise TooManyRequestsException
-            await client.incr(key, 1)
-            return
 
     @get("{id:uuid}")
     async def log_get(self, log_service: LogService, id: UUID) -> LogRecord:
@@ -103,33 +117,22 @@ class LogQueryController(Controller):
         timestamp_filter: BeforeAfter,
         content_filter: JSONBFilter,
     ) -> service.OffsetPagination[LogRecord]:
-        await self.rate_limit_guard(project_id)
+        await self.rate_limit_guard(
+            "logquery",
+            project_id,
+            rate_limit=const.log_query_rate_limit_pre_minute,
+            expire_time=(45, 75),
+        )
         filters = [pagination_filter, timestamp_filter, content_filter]
         logger.info(filters)
         data, total = await log_query_service.query_jsonb(project_id=project_id, filters=filters)
         return log_query_service.to_schema(data=data, total=total, filters=filters)
 
 
-class LoggingController(Controller):
+class LoggingController(RateLimitMixin, Controller):
     path = "/log"
     dependencies = providers.create_service_dependencies(LogService, "log_service")
     middleware = [LoggingAuthnMiddleware]
-
-    def get_rate_limit_key(self, project_id: int) -> str:
-        return f"ratelimit:logging:{project_id}"
-
-    async def rate_limit_guard(self, project_id: int, amount: int) -> None:
-        key = self.get_rate_limit_key(project_id)
-        async with cache_client() as client:
-            count = await client.get(key)
-            logger.debug("rate count of %s: %s", key, count)
-            if count is None:
-                await client.set(key, amount, ex=60)
-                return
-            if int(count) + amount >= const.logging_rate_limit_pre_minute:
-                raise TooManyRequestsException
-            await client.incr(key, amount)
-            return
 
     @post(status_code=204)
     async def log_create(
@@ -138,7 +141,13 @@ class LoggingController(Controller):
         log_service: LogService,
         data: LogCreate,
     ) -> None:
-        await self.rate_limit_guard(request.user.project_id, 1)
+        await self.rate_limit_guard(
+            "logging",
+            request.user.project_id,
+            amount=1,
+            rate_limit=const.logging_rate_limit_pre_minute,
+            expire_time=60,
+        )
         await log_service.create_in_queue(data, request.user.project_id)
 
     @post("/batch", status_code=204)
@@ -148,29 +157,19 @@ class LoggingController(Controller):
         log_service: LogService,
         data: list[LogCreate],
     ) -> None:
-        await self.rate_limit_guard(request.user.project_id, len(data))
+        await self.rate_limit_guard(
+            "logging",
+            request.user.project_id,
+            amount=len(data),
+            rate_limit=const.logging_rate_limit_pre_minute,
+            expire_time=60,
+        )
         await log_service.create_many_in_queue(data, request.user.project_id)
 
 
-class TokenController(Controller):
+class TokenController(RateLimitMixin, Controller):
     path = "/token"
     dependencies = providers.create_service_dependencies(TokenService, "token_service")
-
-    def get_rate_limit_key(self, project_id: int) -> str:
-        return f"ratelimit:token:{project_id}"
-
-    async def rate_limit_guard(self, project_id: int) -> None:
-        key = self.get_rate_limit_key(project_id)
-        async with cache_client() as client:
-            count = await client.get(key)
-            logger.debug("rate count of %s: %s", key, count)
-            if count is None:
-                await client.set(key, 1, ex=60)
-                return
-            if int(count) + 1 >= const.token_rate_limit_pre_minute:
-                raise TooManyRequestsException
-            await client.incr(key, 1)
-            return
 
     @post()
     async def token_create(
@@ -178,7 +177,12 @@ class TokenController(Controller):
         token_service: TokenService,
         data: TokenCreate,
     ) -> TokenCreateResult:
-        await self.rate_limit_guard(data.project_id)
+        await self.rate_limit_guard(
+            "token",
+            data.project_id,
+            rate_limit=const.token_rate_limit_pre_minute,
+            expire_time=60,
+        )
         token, _ = await token_service.create_with_plain(data)
         return TokenCreateResult(token=token)
 
