@@ -7,8 +7,8 @@ from typing import Any
 
 from uuid_utils import uuid7
 
-from src.mysentry.config import password_backend
-from src.mysentry.utils import token_short_hash
+from src.mylog.config import password_backend
+from src.mylog.utils import token_short_hash
 
 fixtures_path = Path(__file__).parent.parent / "fixtures"
 

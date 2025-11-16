@@ -9,11 +9,11 @@ from redis.typing import KeyT, StreamIdT
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from structlog import get_logger
 
-from src.mysentry.cache import CacheClient
-from src.mysentry.config import const, sqlalchemy_config
-from src.mysentry.dto import LogRecordDTO
-from src.mysentry.models import LogRecord
-from src.mysentry.utils import unify_logging
+from src.mylog.cache import CacheClient
+from src.mylog.config import const, sqlalchemy_config
+from src.mylog.dto import LogRecordDTO
+from src.mylog.models import LogRecord
+from src.mylog.utils import unify_logging
 
 if TYPE_CHECKING:
     from asyncpg import Connection as PgConnection

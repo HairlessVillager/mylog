@@ -1,3 +1,3 @@
-from src.mysentry.app import app
+from src.mylog.app import app
 
 __all__ = ["app"]
