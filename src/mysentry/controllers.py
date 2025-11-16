@@ -16,7 +16,7 @@ from litestar.exceptions import NotFoundException, TooManyRequestsException
 from pydantic import BaseModel
 from structlog import get_logger
 
-from .cache import cache_client
+from .cache import CacheClient
 from .config import const
 from .deps import (
     JSONBFilter,
@@ -49,19 +49,19 @@ class RateLimitMixin:
         expire_time: int | tuple[int, int],
     ) -> None:
         key = self.get_rate_limit_key(operation, project_id)
-        async with cache_client() as client:
-            count = await client.get(key)
+        async with CacheClient() as client:
+            count = await client.get_int(key)
             logger.debug("rate count of %s: %s", key, count)
             if count is None:
                 if isinstance(expire_time, tuple):
                     ex = randint(expire_time[0], expire_time[1])  # noqa: S311
                 else:
                     ex = expire_time
-                await client.set(key, amount, ex=ex)
+                await client.redis.set(key, amount, ex=ex)
                 return
             if int(count) + amount >= rate_limit:
                 raise TooManyRequestsException
-            await client.incr(key, amount)
+            await client.redis.incr(key, amount)
             return
 
 

@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError as DuplicateKeyError
 from structlog import get_logger
 
-from .cache import cache_client
+from .cache import CacheClient
 from .config import const, sqlalchemy_config, struct_logging_config
 from .models import LogRecord, Project, Token
 
@@ -116,11 +116,11 @@ async def seed_redis_bf() -> None:
     log = logger.bind()
     log.info("seeding redis bloom filter...")
     key = const.token_bf_key
-    async with cache_client() as client, sqlalchemy_config.get_session() as db_session:
+    async with CacheClient() as client, sqlalchemy_config.get_session() as db_session:
         stmt = select(Token.short_hash)
         result = await db_session.scalars(stmt)
         if items := result.all():
-            await client.bf().insert(key=key, items=items)
+            await client.redis.bf().insert(key=key, items=items)
         else:
             log.info("no token exists")
     log.info("seeding redis bloom filter...done")

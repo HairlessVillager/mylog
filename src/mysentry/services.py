@@ -18,7 +18,7 @@ from msgspec import msgpack
 from sqlalchemy import select, text
 from uuid_utils import uuid7
 
-from .cache import cache_client
+from .cache import CacheClient
 from .config import const, password_backend
 from .models import LogRecord, Project, Token
 from .utils import token_short_hash
@@ -63,31 +63,31 @@ class TokenService(service.SQLAlchemyAsyncRepositoryService[Token]):
             data["created_at"] = now
             data["expires_at"] = now + timedelta(days=data["duration_days"])
         db_obj = await super().create(data, **kwargs)
-        async with cache_client() as client:
+        async with CacheClient() as client:
             logger.debug("short_hash: %s", short_hash)
-            await client.bf().add(const.token_bf_key, short_hash)
+            await client.redis.bf().add(const.token_bf_key, short_hash)
         return (plain_token_bs.hex(), db_obj)
 
     async def query_project_id(self, plain_token: bytes) -> int | None:
         logger.debug(plain_token.hex())
         key = self.get_token_cache_key(plain_token)
-        async with cache_client() as client:
+        async with CacheClient() as client:
             logger.debug("query short hash")
             short_hash = token_short_hash(plain_token)
             logger.debug("short_hash: %s", short_hash)
-            is_bf_exists = await client.bf().exists(const.token_bf_key, short_hash)
+            is_bf_exists = await client.redis.bf().exists(const.token_bf_key, short_hash)
             if not is_bf_exists:
                 logger.debug("short hash not exists")
                 return None
-            if project_id := await client.get(key):
+            if project_id := await client.get_int(key):
                 logger.debug("cache hit", method="query_project_id")
-                return int(project_id)
+                return project_id
             logger.debug("cache miss", method="query_project_id")
             project_id = await self.querydb_project_id(
                 short_hash=short_hash, plain_token=plain_token
             )
             if project_id:
-                await client.set(key, project_id, ex=randint(3200, 4000))  # noqa: S311
+                await client.redis.set(key, project_id, ex=randint(3200, 4000))  # noqa: S311
             return project_id
 
     async def querydb_project_id(self, short_hash: bytes, plain_token: bytes) -> int | None:
@@ -157,11 +157,11 @@ class LogService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):
             if not data:
                 logger.debug("no data after filtering")
                 return
-            async with cache_client() as client:
+            async with CacheClient() as client:
                 fields: dict[FieldT, EncodableT] = {
                     const.redis_msgpack_field: msgpack.encode(data)
                 }
-                await client.xadd(const.logging_stream_key, fields)
+                await client.redis.xadd(const.logging_stream_key, fields)
 
 
 class LogQueryService(service.SQLAlchemyAsyncRepositoryService[LogRecord]):

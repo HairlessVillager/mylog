@@ -5,12 +5,11 @@ from typing import TYPE_CHECKING, Self, cast
 from asyncpg.exceptions import UniqueViolationError as PgUniqueViolationError
 from msgspec.msgpack import Decoder
 from msgspec.structs import astuple
-from redis.asyncio import Redis
 from redis.typing import KeyT, StreamIdT
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from structlog import get_logger
 
-from src.mysentry.cache import cache_client
+from src.mysentry.cache import CacheClient
 from src.mysentry.config import const, sqlalchemy_config
 from src.mysentry.dto import LogRecordDTO
 from src.mysentry.models import LogRecord
@@ -39,21 +38,22 @@ class BatchInsertLogging:
 
     @classmethod
     async def new(cls) -> Self:
-        async with cache_client() as client:
+        async with CacheClient() as client:
             key = const.logging_stream_key
             last_ids: dict[KeyT, StreamIdT] = {
-                key: await client.get(cls.get_last_ids_key(key)) or b"0-0"
+                key: await client.get_bytes(cls.get_last_ids_key(key)) or b"0-0"
             }
-        return cls(last_ids=last_ids)
+        return cls(client=CacheClient(), last_ids=last_ids)
 
-    def __init__(self, last_ids: dict[KeyT, StreamIdT]):
+    def __init__(self, client: CacheClient, last_ids: dict[KeyT, StreamIdT]):
+        self.cache_client = client
         self.last_ids = last_ids
         self.decoder = Decoder(type=list[LogRecordDTO])
 
-    async def fetch_stream_messages(self, redis: Redis) -> list[LogRecordDTO]:
+    async def fetch_stream_messages(self) -> list[LogRecordDTO]:
         messages: list[LogRecordDTO] = []
         logger.debug("last_ids (before): %s", self.last_ids)
-        result: XReadResult = await redis.xread(
+        result: XReadResult = await self.cache_client.redis.xread(
             streams=self.last_ids, count=const.logging_batch_size
         )
         for stream_key, message in result:
@@ -108,9 +108,9 @@ class BatchInsertLogging:
             await session.commit()
             logger.info("successfully completed batch INSERT", wcount=result.rowcount)
 
-    async def loop(self, redis: Redis) -> None:
+    async def loop(self) -> None:
         logger.debug("fetch_stream_messages...")
-        messages = await self.fetch_stream_messages(redis)
+        messages = await self.fetch_stream_messages()
         if not messages:
             return
 
@@ -128,25 +128,24 @@ class BatchInsertLogging:
 
         logger.debug("set last_ids...")
         key = const.logging_stream_key
-        await redis.set(self.get_last_ids_key(key), self.last_ids[key])
+        await self.cache_client.redis.set(self.get_last_ids_key(key), self.last_ids[key])
 
     async def run(self) -> None:
-        async with cache_client() as client:
-            while True:
-                try:
-                    start_time = datetime.now(UTC)
-                    await self.loop(client)
-                    processing_time = (datetime.now(UTC) - start_time).total_seconds()
-                    wait_time = const.logging_batch_interval_ms / 1000 - processing_time
-                    logger.info("sleep %ss", wait_time, wait_time=wait_time)
-                    if wait_time > 0:
-                        await asyncio.sleep(wait_time)
-                except asyncio.CancelledError:
-                    logger.info("cannelled")
-                    break
-                except Exception:
-                    logger.exception("loop encountered an error, will sleep and continue")
-                    await asyncio.sleep(const.logging_batch_interval_ms / 1000)
+        while True:
+            try:
+                start_time = datetime.now(UTC)
+                await self.loop()
+                processing_time = (datetime.now(UTC) - start_time).total_seconds()
+                wait_time = const.logging_batch_interval_ms / 1000 - processing_time
+                logger.info("sleep %ss", wait_time, wait_time=wait_time)
+                if wait_time > 0:
+                    await asyncio.sleep(wait_time)
+            except asyncio.CancelledError:
+                logger.info("cannelled")
+                break
+            except Exception:
+                logger.exception("loop encountered an error, will sleep and continue")
+                await asyncio.sleep(const.logging_batch_interval_ms / 1000)
 
 
 async def main() -> None:
